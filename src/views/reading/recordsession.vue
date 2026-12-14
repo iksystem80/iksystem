@@ -218,10 +218,14 @@
                             prop="readingin">
                 <div class="reading-input-stack">
                   <el-input ref="readingInput"
-                            v-model.number="readingForm.readingin"
-                            inputmode="numeric"
+                            :model-value="readingDisplay.readingin"
+                            inputmode="text"
+                            @input="onReadingInput('readingin', $event)"
+                            @focus="onReadingFocus('readingin')"
                             placeholder=""
-                            :disabled="!readingForm.machinenumber" />
+                            :disabled="!readingForm.machinenumber"
+                            @blur="calculateReadingExpression('readingin')"
+                            @keyup.enter="calculateReadingExpression('readingin')" />
                   <div v-if="entryDailyIn !== null" class="reading-delta">
                     Daily IN = <strong style="color:var(--el-color-success)">{{ formatReadingValue(entryDailyIn) }}</strong>
                   </div>
@@ -236,10 +240,14 @@
               <el-form-item label="Current OUT"
                             prop="readingout">
                 <div class="reading-input-stack">
-                  <el-input v-model.number="readingForm.readingout"
-                            inputmode="numeric"
+                  <el-input :model-value="readingDisplay.readingout"
+                            inputmode="text"
+                            @input="onReadingInput('readingout', $event)"
+                            @focus="onReadingFocus('readingout')"
                             placeholder=""
-                            :disabled="!readingForm.machinenumber" />
+                            :disabled="!readingForm.machinenumber"
+                            @blur="calculateReadingExpression('readingout')"
+                            @keyup.enter="calculateReadingExpression('readingout')" />
                   <div v-if="entryDailyOut !== null" class="reading-delta">
                     Daily OUT = <strong style="color:var(--el-color-danger)">{{ formatReadingValue(entryDailyOut) }}</strong>
                   </div>
@@ -812,6 +820,59 @@ const readingForm =
 const readingFormRef =
               ref<any>(null);
 
+// Keep the typed addition visible for verification, but retain numeric form values
+// for all existing validation, daily totals, and API payloads.
+type ReadingField = 'readingin' | 'readingout';
+const readingDisplay = reactive<Record<ReadingField, string>>({
+        readingin: '',
+        readingout: ''
+});
+
+function onReadingInput(field: ReadingField, value: string) {
+        // Only digits, + and = are allowed (including pasted text).
+        const cleaned = String(value).replace(/[^0-9+=]/g, '');
+        readingDisplay[field] = cleaned;
+        // Keep invalid/incomplete expressions visible to existing numeric validation.
+        (readingForm as any)[field] = cleaned === '' ? null : cleaned;
+}
+
+function onReadingFocus(field: ReadingField) {
+        // Allow the user to edit the original expression, not the displayed result.
+        const display = readingDisplay[field];
+        if (display.includes('=')) {
+          readingDisplay[field] = display.split('=')[0].trim();
+        }
+}
+
+function calculateReadingExpression(field: ReadingField) {
+        const input = readingDisplay[field].trim();
+        if (!input) {
+          readingForm[field] = null;
+          return;
+        }
+
+        const expression = input.split('=')[0].trim();
+        if (!/^\d+(?:\+\d+)*$/.test(expression)) {
+          return; // Let existing form validation reject incomplete expressions.
+        }
+
+        const result = expression.split('+').reduce((sum, part) => sum + Number(part), 0);
+        if (!Number.isSafeInteger(result)) return;
+
+        readingForm[field] = result;
+        readingDisplay[field] = expression.includes('+')
+          ? `${expression} = ${result}`
+          : expression;
+}
+
+// Existing machine and location resets clear the input display too.
+watch(() => readingForm.readingin, value => {
+        if (value === null || value === undefined) readingDisplay.readingin = '';
+});
+watch(() => readingForm.readingout, value => {
+        if (value === null || value === undefined) readingDisplay.readingout = '';
+});
+
 // ============================================================
 // VALIDATION
 // ============================================================
@@ -1261,6 +1322,9 @@ async function saveThis() {
         }
 
         try {
+          calculateReadingExpression('readingin');
+          calculateReadingExpression('readingout');
+
           const valid =
                       await readingFormRef.value.validate();
 

@@ -330,11 +330,11 @@
                     </template>
                   </el-table-column>
 
-                  <el-table-column prop="id"
+                  <el-table-column prop="sessionNumber"
                                    label="Session"
                                    width="82">
                     <template #default="{ row }">
-                      <strong>#{{ row.id }}</strong>
+                      <strong>#{{ row.sessionNumber ?? row.id }}</strong>
                     </template>
                   </el-table-column>
 

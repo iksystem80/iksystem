@@ -100,6 +100,33 @@
             <div class="session-main">
               <div class="session-title-row">
                 <strong>Session # {{ session.sessionNumber ?? session.id }}</strong>
+                <el-tooltip
+                  v-if="session.financialTransactionCount != null && Number(session.financialTransactionCount) === 0"
+                  content="No financial transactions (Add Bank, credits or expenses)"
+                  placement="top"
+                >
+                  <el-icon style="margin-left: 8px; color: var(--el-color-danger); vertical-align: middle;" aria-label="No financial transactions">
+                    <WarningFilled />
+                  </el-icon>
+                </el-tooltip>
+                <el-tooltip
+                  v-if="session.canDeleteSession === true"
+                  content="Delete empty session"
+                  placement="top"
+                >
+                  <el-button
+                    type="danger"
+                    text
+                    circle
+                    size="small"
+                    style="margin-left: 6px; position: relative; z-index: 1; vertical-align: middle;"
+                    aria-label="Delete empty session"
+                    :loading="deletingSessionId === Number(session.id)"
+                    @click.stop="deleteEmptySession(session)"
+                  >
+                    <el-icon><Delete /></el-icon>
+                  </el-button>
+                </el-tooltip>
               </div>
 
               <span class="session-date">
@@ -132,12 +159,14 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { WarningFilled, Delete } from '@element-plus/icons-vue';
 
 
 import { useUserStore } from '@/store/modules/user';
 import { useRefreshStore } from '@/store/modules/refresh';
 import { getEmployeeReportSessions } from '@/api/employeesession';
+import request from '@/utils/request';
 import SessionPhotoAuditDrawer from './sessionphotoauditdrawer.vue';
 
 const route = useRoute();
@@ -150,6 +179,7 @@ const employee = ref(null);
 const sessions = ref([]);
 const auditDrawerOpen = ref(false);
 const auditSessionId = ref(null);
+const deletingSessionId = ref(null);
 
 const employeeId = computed(() => Number(route.params.employeeId || 0));
 
@@ -255,6 +285,36 @@ function formatDuration(session) {
 function openAudit(session) {
     auditSessionId.value = Number(session.id);
     auditDrawerOpen.value = true;
+}
+
+async function deleteEmptySession(session) {
+    if (session.canDeleteSession !== true || deletingSessionId.value != null) return;
+
+    try {
+      await ElMessageBox.confirm(
+        `Delete Session #${session.sessionNumber ?? session.id}? This cannot be undone.`,
+        'Delete Empty Session',
+        { confirmButtonText: 'Delete', cancelButtonText: 'Cancel', type: 'warning', confirmButtonClass: 'el-button--danger' }
+      );
+    } catch (_) {
+      return;
+    }
+
+    try {
+      deletingSessionId.value = Number(session.id);
+      await request({
+        url: `/employeesession/reports/session/${session.id}`,
+        method: 'delete',
+        params: { locationid: userStore.locationId }
+      });
+      ElMessage.success('Empty session deleted successfully.');
+      await loadSessions();
+    } catch (error) {
+      ElMessage.error(error?.response?.data?.message || error?.message || 'Unable to delete session.');
+      await loadSessions();
+    } finally {
+      deletingSessionId.value = null;
+    }
 }
 
 function openSession(session) {

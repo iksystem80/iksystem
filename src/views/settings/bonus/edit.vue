@@ -124,7 +124,7 @@
                                :controls="false"
                                class="amount-input" />
 
-              <el-button text
+              <el-button text style="margin-left: 20px;"
                          circle
                          type="danger"
                          class="payout-delete"

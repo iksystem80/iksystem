@@ -160,7 +160,7 @@
                   <p>
                     {{ dateTime(item.createdAt) }}
                     <template v-if="item.notes">
-                      · {{ item.notes }}
+                      · {{ adminLedgerDisplayNotes(item) }}
                     </template>
                   </p>
                 </div>
@@ -187,7 +187,7 @@
                   <p>
                     {{ dateTime(item.createdAt) }}
                     <template v-if="item.notes">
-                      · {{ item.notes }}
+                      · {{ adminLedgerDisplayNotes(item) }}
                     </template>
                   </p>
                 </div>
@@ -748,6 +748,14 @@ const adminExpenseTransactions = computed(() =>
         .slice()
         .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
 );
+
+// Display EmployeeSession.SessionNumber, not its internal database ID.
+// Historical notes remain unchanged in the backend for audit purposes.
+const adminLedgerDisplayNotes = item => {
+      const original = String(item?.notes || '');
+      if (item?.sessionNumber == null || !['EMPLOYEE_CASH_TAKEN', 'EMPLOYEE_SUPPORT'].includes(item?.kind)) return original;
+      return original.replace(/(employee session #)\d+/i, `$1${item.sessionNumber}`);
+};
 
 const adminLedgerLabel = item => {
       if (item?.label) return item.label;
@@ -1396,7 +1404,13 @@ onMounted(load);
 
 
 <style scoped>
-.withdraw-history-alert { margin-bottom: 12px; }
+  .employee-finance-summary {
+    margin-top: 0px;
+  }
+
+  .withdraw-history-alert {
+    margin-bottom: 12px;
+  }
 .withdraw-dialog-hint {
   margin: 0 0 18px;
   color: var(--el-text-color-secondary);

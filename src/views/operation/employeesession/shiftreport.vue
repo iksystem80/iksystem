@@ -216,11 +216,26 @@
                   </template>
                 </p>
               </div>
-              <strong class="debit">−{{ money(Math.abs(Number(item.amount || 0))) }}</strong>
+              <div class="expense-amount-with-receipt">
+                <el-tooltip v-if="item.type === 'EXPENSE' && receiptUrl(item)" content="View receipt" placement="top">
+                  <el-button class="receipt-icon-button" link aria-label="View expense receipt" @click="openReceipt(item)">
+                    <el-icon :size="18"><Picture /></el-icon>
+                  </el-button>
+                </el-tooltip>
+                <strong class="debit">−{{ money(Math.abs(Number(item.amount || 0))) }}</strong>
+              </div>
             </div>
           </div>
         </el-card>
       </div>
+
+      <el-image-viewer
+        v-if="receiptPreviewUrl"
+        :url-list="[receiptPreviewUrl]"
+        :initial-index="0"
+        hide-on-click-modal
+        @close="receiptPreviewUrl = ''"
+      />
 
       <!-- Reconciliation remains last -->
       <div class="panel-grid space-top shift-reconciliation-grid">
@@ -260,7 +275,8 @@
 
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { ElImageViewer, ElMessage } from 'element-plus';
+import { Picture } from '@element-plus/icons-vue';
 import { useUserStore } from '@/store/modules/user';
 import { useRefreshStore } from '@/store/modules/refresh';
 import ExportPdfButton from '@/components/exportpdfbutton.vue';
@@ -287,6 +303,18 @@ const loading = ref(false);
 const pdfExporting = ref(false);
 const error = ref('');
 const report = ref(null);
+const receiptPreviewUrl = ref('');
+
+const receiptUrl = item => {
+        const url = String(item?.imageUrl || item?.ImageUrl || '').trim();
+        return /^https:\/\//i.test(url) ? url : '';
+};
+
+function openReceipt(item) {
+        const url = receiptUrl(item);
+        if (url) receiptPreviewUrl.value = url;
+}
+
 
 const embedded = computed(() => props.embedded);
 const effectiveSessionId = computed(() => Number(props.sessionId || route.params.sessionId || 0));
@@ -477,3 +505,23 @@ watch(
 
 onMounted(loadReport);
 </script>
+
+<style scoped>
+.expense-amount-with-receipt {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.receipt-icon-button {
+    padding: 4px;
+    margin: 0;
+    color: var(--el-color-primary);
+}
+
+.receipt-icon-button:hover {
+    color: var(--el-color-primary-light-3);
+}
+</style>

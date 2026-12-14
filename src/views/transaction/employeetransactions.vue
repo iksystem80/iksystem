@@ -217,6 +217,19 @@
                   {{ transactionMode === 'CASH_RECEIVED' ? 'Record credit' : 'Record expense' }}
                 </el-button>
               </div>
+              <div v-if="transactionMode === 'EXPENSE'" class="expense-proof-row">
+                <div class="expense-proof-actions">
+                  <el-button size="small" plain type="primary" @click="openReceiptCamera">
+                    <el-icon><Camera /></el-icon> Take receipt photo
+                  </el-button>
+                  <span v-if="!expenseReceipt" class="receipt-hint">Optional receipt photo for expense proof.</span>
+                </div>
+                <div v-if="receiptPreview" class="expense-proof-preview">
+                  <img :src="receiptPreview" alt="Expense receipt preview" />
+                  <span>Receipt attached</span>
+                  <el-button link type="danger" size="small" @click="clearExpenseReceipt">Remove</el-button>
+                </div>
+              </div>
             </el-form>
 
             <div v-else-if="transactionMode === 'TRANSFER_TO_EMPLOYEE'" class="cash-activity-row">
@@ -411,6 +424,22 @@
 
 
 
+        <el-dialog v-model="receiptViewDialogOpen" title="Expense Receipt"
+                   width="520px" destroy-on-close @closed="closeReceiptView">
+          <img v-if="receiptImageUrl" :src="receiptImageUrl" alt="Saved expense receipt"
+               class="receipt-full-image" />
+        </el-dialog>
+
+        <el-dialog v-model="receiptCameraDialogOpen" title="Take Expense Receipt Photo"
+                   width="430px" destroy-on-close @closed="closeReceiptCamera">
+          <div class="receipt-camera-box">
+            <CameraApp v-if="receiptCameraOpen" ref="receiptCameraRef" shape="custom"
+                       width="100%" height="100%" border-radius="12px"
+                       @captured="handleReceiptCaptured" />
+          </div>
+          <template #footer><el-button @click="receiptCameraDialogOpen = false">Cancel</el-button></template>
+        </el-dialog>
+
         <el-dialog v-model="extraMatchDialogOpen"
                    title="Take Extra Match Photo"
                    width="420px"
@@ -530,7 +559,15 @@
                     </template>
                   </p>
                 </div>
-                <strong class="debit">−{{ money(item.amount) }}</strong>
+                <div class="expense-amount-with-receipt">
+                  <el-button v-if="item.type === 'EXPENSE' && item.imageUrl"
+                             link type="primary" class="receipt-icon-button"
+                             aria-label="View receipt" title="View receipt"
+                             @click="viewExpenseReceipt(item.imageUrl)">
+                    <el-icon><Picture /></el-icon>
+                  </el-button>
+                  <strong class="debit">−{{ money(item.amount) }}</strong>
+                </div>
               </div>
             </div>
           </el-card>
@@ -579,6 +616,63 @@ const transactionExpenseTypes = ref([]); const transactionCreditTypes = ref([]);
 const opening = ref({ amount: '', notes: '' });
 const transaction = ref({ type: 'CASH_RECEIVED', amount: '', expensetypeid: null, credittypeid: null, lenderid: null, notes: '' });
 const transactionMode = ref('CASH_RECEIVED');
+const expenseReceipt = ref(null);
+const receiptPreview = ref('');
+const receiptCameraRef = ref(null);
+const receiptCameraOpen = ref(false);
+const receiptCameraDialogOpen = ref(false);
+const receiptImageUrl = ref('');
+const receiptViewDialogOpen = ref(false);
+const maxReceiptSize = 5 * 1024 * 1024;
+function clearExpenseReceipt() {
+  expenseReceipt.value = null;
+  if (receiptPreview.value) URL.revokeObjectURL(receiptPreview.value);
+  receiptPreview.value = '';
+}
+function setExpenseReceipt(file) {
+  if (!file) return;
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
+    return ElMessage.warning('Choose a JPEG, PNG or WebP receipt image.');
+  if (file.size > maxReceiptSize || !file.size)
+    return ElMessage.warning('Receipt image must be smaller than 5 MB.');
+  clearExpenseReceipt();
+  expenseReceipt.value = file;
+  receiptPreview.value = URL.createObjectURL(file);
+}
+async function openReceiptCamera() {
+  receiptCameraDialogOpen.value = true;
+  receiptCameraOpen.value = true;
+  await nextTick();
+  receiptCameraRef.value?.startCamera?.();
+}
+function closeReceiptCamera() {
+  receiptCameraRef.value?.stopCamera?.();
+  receiptCameraOpen.value = false;
+}
+function handleReceiptCaptured(image) {
+  const file = new File([image], `expense-receipt-${Date.now()}.png`, {type: image.type || 'image/png'});
+  setExpenseReceipt(file);
+  closeReceiptCamera();
+  receiptCameraDialogOpen.value = false;
+}
+function encodeReceipt(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the receipt image.'));
+    reader.onload = () => resolve({mimeType: file.type, base64: String(reader.result).split(',')[1]});
+    reader.readAsDataURL(file);
+  });
+}
+function viewExpenseReceipt(imageUrl) {
+  if (typeof imageUrl !== 'string' || !/^https:\/\/res\.cloudinary\.com\//.test(imageUrl))
+    return ElMessage.warning('Invalid receipt image URL.');
+  receiptImageUrl.value = imageUrl;
+  receiptViewDialogOpen.value = true;
+}
+function closeReceiptView() {
+  receiptImageUrl.value = '';
+}
+
 const loanLenders = ref([]);
 const loanLendersLoading = ref(false);
 const normalizeLoanType = value => String(value || '').trim().replace(/[\s_-]+/g, ' ').toLowerCase();
@@ -796,10 +890,16 @@ async function saveTransaction() {
                           const lender = loanLenders.value.find(x => Number(x.id) === Number(transaction.value.lenderid));
                           if (!lender || Number(transaction.value.amount) > Number(lender.outstanding)) return ElMessage.warning('Amount exceeds outstanding loan balance.');
                         }
-                        if (await run(() => addCashTransaction({ sessionid: session.value.id, ...transaction.value }), 'Transaction saved.')) {
-                          transaction.value = { type: transaction.value.type, amount: '', expensetypeid: null, credittypeid: null, lenderid: null, notes: '' };
-                          await refreshLoanLenders();
-                        }
+                        try {
+                          const receiptPayload = transaction.value.type === 'EXPENSE' && expenseReceipt.value
+                            ? await encodeReceipt(expenseReceipt.value) : null;
+                          if (await run(() => addCashTransaction({ sessionid: session.value.id, ...transaction.value,
+                            ...(receiptPayload ? {receipt: receiptPayload} : {}) }), 'Transaction saved.')) {
+                            clearExpenseReceipt();
+                            transaction.value = { type: transaction.value.type, amount: '', expensetypeid: null, credittypeid: null, lenderid: null, notes: '' };
+                            await refreshLoanLenders();
+                          }
+                        } catch (e) { ElMessage.error(errorText(e)); }
 }
 async function refreshTransferRecipients() {
                         if (!locationId.value) return;
@@ -1156,6 +1256,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+                        clearExpenseReceipt();
+                        closeReceiptCamera();
                         if (liveClockTimer) window.clearInterval(liveClockTimer);
                         if (financeWatchTimer) window.clearInterval(financeWatchTimer);
 });
@@ -1163,6 +1265,17 @@ onBeforeUnmount(() => {
 
 
 <style scoped>
+.expense-amount-with-receipt { display: flex; align-items: center; justify-content: flex-end; gap: 8px; white-space: nowrap; }
+.receipt-icon-button { margin: 0 !important; padding: 4px !important; font-size: 19px; }
+.expense-proof-row { padding: 12px 2px 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.expense-proof-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.expense-proof-actions .el-button + .el-button { margin-left: 0; }
+.receipt-hint { font-size: 12px; color: var(--el-text-color-secondary); }
+.expense-proof-preview { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--el-color-success); }
+.expense-proof-preview img { width: 60px; height: 52px; object-fit: cover; border-radius: 6px; border: 1px solid var(--el-border-color-light); }
+.receipt-full-image { display: block; width: 100%; max-height: 70vh; object-fit: contain; }
+.receipt-camera-box { width: 100%; min-height: 280px; overflow: hidden; border-radius: 12px; }
+
 /* Keep the transaction controls on one line when a loan lender is selected. */
 .cash-activity-form .cash-activity-row {
   display: grid;
