@@ -46,7 +46,7 @@ jobs:
       - name: Set iOS version
         run: |
           /usr/libexec/PlistBuddy \
-            -c "Set :CFBundleShortVersionString 1.0.0" \
+            -c "Set :CFBundleShortVersionString 1.0.1" \
             ios/App/App/Info.plist
 
       - name: Decode Apple signing files
