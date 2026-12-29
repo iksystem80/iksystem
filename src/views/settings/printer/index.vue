@@ -61,7 +61,7 @@
 import { ref, onMounted } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Printer, Refresh, Link } from '@element-plus/icons-vue';
-import { getLocalPrinterStatus, pairLocalPrinter, forgetLocalPrinterPairing, hasLocalPrinterToken } from '@/utils/receiptPrinting';
+import { getLocalPrinterStatus, pairLocalPrinter, forgetLocalPrinterPairing, hasLocalPrinterToken } from '@/utils/receiptprinting';
 
 const checking = ref(false);
 const pairing = ref(false);
