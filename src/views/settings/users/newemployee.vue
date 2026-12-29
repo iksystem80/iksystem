@@ -83,7 +83,7 @@ const form = reactive({
     roleId: null as number | null,
     locationid: '',
     additionalLocationIds: [] as number[],
-    avatar: '/upload/profile.png',
+    avatar: '/src/assets/profile.gif',
     isActive: true
 });
 
@@ -135,7 +135,7 @@ function fillForm() {
     form.additionalLocationIds = Array.isArray(row?.additionalLocationIds)
       ? row.additionalLocationIds.map(Number)
       : [];
-    form.avatar = row?.avatar || '/upload/profile.png';
+  form.avatar = row?.avatar || '/src/assets/profile.gif';
     form.isActive = row?.isActive ?? true;
 }
 

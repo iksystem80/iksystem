@@ -150,6 +150,31 @@
                              label="Username"
                              min-width="150" />
 
+            <el-table-column label="Password" min-width="155" align="center">
+              <template #default>
+                <div class="password-cell">
+                  <span class="password-mask">••••••••</span>
+                  <el-button
+                    link
+                    type="primary"
+                    aria-label="Password information"
+                    title="Password information"
+                    @click="showPasswordInfo"
+                  >
+                    <el-icon><View /></el-icon>
+                  </el-button>
+                </div>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="Reset" width="125" align="center">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openResetPassword(row)">
+                  Reset Password
+                </el-button>
+              </template>
+            </el-table-column>
+
             <el-table-column prop="roleName"
                              label="Role"
                              width="150" />
@@ -186,6 +211,24 @@
       </el-tab-pane>
 
     </el-tabs>
+
+    <!-- Reset password: only System Admin may submit to the backend -->
+    <el-dialog v-model="resetDialogVisible" title="Reset User Password" width="440px" :close-on-click-modal="false" @closed="clearResetForm">
+      <p class="reset-password-description">Set a new password for <strong>{{ resettingUser?.name || resettingUser?.username }}</strong> ({{ resettingUser?.username }}).</p>
+      <el-form label-position="top" @submit.prevent="submitResetPassword">
+        <el-form-item label="New Password">
+          <el-input v-model="resetPassword" type="password" show-password autocomplete="new-password" maxlength="128" placeholder="At least 8 characters" />
+        </el-form-item>
+        <el-form-item label="Confirm New Password">
+          <el-input v-model="resetPasswordConfirm" type="password" show-password autocomplete="new-password" maxlength="128" placeholder="Enter password again" />
+        </el-form-item>
+      </el-form>
+      <p class="reset-password-note">Existing sessions will be signed out after the password is reset.</p>
+      <template #footer>
+        <el-button :disabled="savingResetPassword" @click="resetDialogVisible = false">Cancel</el-button>
+        <el-button type="primary" :loading="savingResetPassword" @click="submitResetPassword">Reset Password</el-button>
+      </template>
+    </el-dialog>
 
     <!-- ================================================= -->
     <!-- EDIT LOCATION -->
@@ -272,8 +315,11 @@ import {
   ElMessageBox
 } from 'element-plus';
 
+import { View } from '@element-plus/icons-vue';
+
 import {
-  getCompany
+  getCompany,
+  resetCompanyUserPassword
 } from '@/api/company';
 
 import {
@@ -318,6 +364,13 @@ const loadingLocations =
 
 const loadingUsers =
     ref(false);
+
+const resetDialogVisible = ref(false);
+const resettingUser = ref(null);
+const resetPassword = ref('');
+const resetPasswordConfirm = ref('');
+const savingResetPassword = ref(false);
+
 
 const locationDialogVisible =
     ref(false);
@@ -557,6 +610,57 @@ async function setLocationStatus(row, status) {
   }
 }
 
+function clearResetForm() {
+  resetPassword.value = '';
+  resetPasswordConfirm.value = '';
+  resettingUser.value = null;
+}
+
+function openResetPassword(row) {
+  clearResetForm();
+  resettingUser.value = row;
+  resetDialogVisible.value = true;
+}
+
+async function submitResetPassword() {
+  if (savingResetPassword.value || !resettingUser.value) return;
+  if (resetPassword.value.length < 8 || resetPassword.value.length > 128) {
+    ElMessage.warning('Password must be 8 to 128 characters.');
+    return;
+  }
+  if (resetPassword.value !== resetPasswordConfirm.value) {
+    ElMessage.warning('Passwords do not match.');
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      `Reset the password for ${resettingUser.value.name || resettingUser.value.username}? Their active sessions will be signed out.`,
+      'Confirm Password Reset',
+      { type: 'warning', confirmButtonText: 'Reset Password' }
+    );
+  } catch { return; }
+
+  savingResetPassword.value = true;
+  try {
+    await resetCompanyUserPassword(companyId, resettingUser.value.id, resetPassword.value);
+    ElMessage.success('Password reset successfully. User must sign in again.');
+    resetDialogVisible.value = false;
+    clearResetForm();
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.message || 'Unable to reset password.');
+  } finally {
+    savingResetPassword.value = false;
+  }
+}
+
+function showPasswordInfo() {
+  ElMessageBox.alert(
+    'Passwords are securely hashed and cannot be revealed. To give this user access, use the authorized password reset process to set a new temporary password.',
+    'Password protected',
+    { confirmButtonText: 'OK', type: 'info' }
+  );
+}
+
 function goBack() {
   router.push({
     name: 'Companies'
@@ -573,3 +677,18 @@ onMounted(
 );
 </script>
 
+
+<style scoped>
+.password-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.password-mask {
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+.reset-password-description { margin: 0 0 18px; }
+.reset-password-note { color: var(--el-text-color-secondary); font-size: 12px; margin: 0; }
+</style>

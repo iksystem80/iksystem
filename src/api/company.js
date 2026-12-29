@@ -39,3 +39,12 @@ export function updateCompanyStatus(id, isActive) {
     }
   });
 }
+
+// Only System Admin can reset a company user's password.
+export function resetCompanyUserPassword(companyId, userId, newPassword) {
+  return request({
+    url: `/company/${companyId}/users/${userId}/reset-password`,
+    method: 'post',
+    data: { newPassword }
+  });
+}

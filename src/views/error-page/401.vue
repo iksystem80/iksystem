@@ -46,7 +46,7 @@ export default defineComponent({
     return {
       ArrowLeft: markRaw(ArrowLeft),
       errGif: errGif + '?' + +new Date(),
-      ewizardClap: 'https://wpimg.wallstcn.com/007ef517-bafd-4066-aae4-6883632d9646',
+      ewizardClap: '/src/assets/profile.gif',
       dialogVisible: false
     };
   },

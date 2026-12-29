@@ -480,7 +480,7 @@ export const asyncRoutes: RouteRecordRaw[] = [
         path: 'machines',
         component: () => import('@/views/settings/machine/index'),
         name: 'Machines',
-        meta: { title: 'Machines Setup', icon:'LcMonitorCog', noCache: true, permission: 'settings.machines' }
+        meta: { title: 'Machine Setup', icon:'LcMonitorCog', noCache: true, permission: 'settings.machines' }
       },
       {
         path: 'bonus',
@@ -505,6 +505,18 @@ export const asyncRoutes: RouteRecordRaw[] = [
         component: () => import('@/views/raffle/settings.vue'),
         name: 'RaffleSettings',
         meta: { title: 'Raffle Settings', icon:'LcCog', noCache: true, permission: 'settings.raffle' }
+      },
+      {
+        path: 'receipt-settings',
+        name: 'ReceiptSettings',
+        component: () => import('@/views/settings/receipts/index.vue'),
+        meta: { title: 'Print Receipt', icon: 'Printer', noCache: true, permission: 'settings' }
+      },
+      {
+        path: 'printer-setup',
+        name: 'PrinterSetup',
+        component: () => import('@/views/settings/printer/index.vue'),
+        meta: { title: 'Printer Setup', icon: 'Printer', noCache: true, permission: 'settings' }
       },
       {
         path: 'manage-rules',

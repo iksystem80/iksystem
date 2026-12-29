@@ -18,6 +18,7 @@
             <el-dropdown-menu>
               <el-dropdown-item command="csv">Download CSV</el-dropdown-item>
               <el-dropdown-item command="json">Download JSON</el-dropdown-item>
+              <el-dropdown-item command="copy-json">Copy as JSON</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -640,7 +641,7 @@
     .filter(row => String(row.MachineNumber ?? '').trim() !== '')
     .sort((a, b) => Number(a.MachineNumber) - Number(b.MachineNumber)));
 
-  function downloadNfcTags(format: string) {
+  async function downloadNfcTags(format: string) {
     const locationId = Number(userStore.locationId);
     if (!Number.isSafeInteger(locationId) || locationId <= 0 || !nfcTagMachines.value.length) {
       ElMessage.warning('Select a location with active machines first.');
@@ -651,17 +652,48 @@
       `https://secure.iklogy.com/nfc/${locationId}/${encodeURIComponent(String(row.MachineNumber))}`
     );
 
-    // CSV keeps its existing format. JSON is a plain array of URLs,
-    // matching the user's NFC import file without an "items" wrapper.
+    // CSV keeps its existing format. JSON remains a plain array of URLs.
     const isCsv = format === 'csv';
     const contents = isCsv
       ? 'content\r\n' + urls.join('\r\n') + '\r\n'
       : JSON.stringify(urls, null, 2);
+    const fileName = `nfc-tags-location-${locationId}.${isCsv ? 'csv' : 'json'}`;
+
+    if (format === 'copy-json') {
+      const json = JSON.stringify(urls, null, 2);
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(json);
+        } else {
+          // Fallback for WebViews where the modern Clipboard API is unavailable.
+          const textArea = document.createElement('textarea');
+          textArea.value = json;
+          textArea.setAttribute('readonly', '');
+          textArea.style.position = 'fixed';
+          textArea.style.left = '-9999px';
+          document.body.appendChild(textArea);
+          try {
+            textArea.focus();
+            textArea.select();
+            if (!document.execCommand('copy')) throw new Error('Clipboard copy was not allowed.');
+          } finally {
+            textArea.remove();
+          }
+        }
+        ElMessage.success(`Copied ${urls.length} NFC tag URLs as JSON. Paste into your NFC tag writer.`);
+      } catch (error) {
+        console.error('Copy NFC JSON failed:', error);
+        ElMessage.error('Unable to copy JSON. Check clipboard access and try again.');
+      }
+      return;
+    }
+
+    // Standard browser download (Windows/macOS, including web access).
     const blob = new Blob([contents], { type: isCsv ? 'text/csv;charset=utf-8' : 'application/json;charset=utf-8' });
     const objectUrl = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = objectUrl;
-    link.download = `nfc-tags-location-${locationId}.${isCsv ? 'csv' : 'json'}`;
+    link.download = fileName;
     document.body.appendChild(link);
     link.click();
     link.remove();

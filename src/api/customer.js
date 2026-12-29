@@ -96,7 +96,9 @@ export function saveassignmachine(data) {
   return request({
     url: '/customer/saveassignmachine',
     method: 'post',
-    data
+    data,
+    // Cloudinary uploads can take longer than the default 30-second API timeout.
+    timeout: 150000
   });
 }
 

@@ -10,7 +10,7 @@
 
     <div class="checkin-layout">
       <section class="verification-panel">
-        <div class="verification-card">
+        <div class="verification-card" :class="{ 'match-success-card': showCustomer && activeMatchCustomer }">
           <div class="verification-card-header">
             <div class="mini-logo" @click="handleLogout"><span></span></div>
             <span class="signin-label">CUSTOMER CHECK-IN</span>
@@ -66,15 +66,31 @@
 
                       <strong>{{ matchedCustomerName }}</strong>
                       <small>Checked in successfully</small>
-                      <div class="customer-preview-timer">
-                        Returning to keypad in 5 seconds
-                      </div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <el-button native-type="submit"
+
+              <div class="match-button-slot">
+              <div v-if="showCustomer && activeMatchCustomer" class="inline-match-selection">
+                <div class="inline-match-title">Select Match Points</div>
+                <div v-if="assignedMatchPoints !== null" class="inline-match-options" :class="{ 'fill-match-row': matchPageCount === 1 }">
+                  <button v-if="matchOptionPage > 0" type="button" class="inline-match-nav" aria-label="Previous points" @click="matchOptionPage--">‹</button>
+                  <button v-for="amount in visibleMatchOptions" :key="amount" type="button"
+                          class="inline-match-button" :disabled="savingMatch"
+                          @click="confirmMatchPrompt(amount)">
+                    {{ savingMatch && selectedMatchAmount === amount ? 'Saving...' : amount }}
+                  </button>
+                  <button v-if="matchOptionPage < matchPageCount - 1" type="button" class="inline-match-nav" aria-label="More points" @click="matchOptionPage++">›</button>
+                </div>
+                <div v-else class="inline-match-unavailable">
+                  Points are currently unavailable.
+                  <button type="button" @click="finishMatchPrompt">Return to keypad</button>
+                </div>
+              </div>
+
+              <el-button v-show="!showCustomer" native-type="submit"
                          :loading="loading"
                          :disabled="phoneDigits.length !== 10 || showCustomer"
                          type="primary"
@@ -82,6 +98,7 @@
                 <span v-if="!loading">Check In<span class="button-arrow">→</span></span>
                 <span v-else>Checking in...</span>
               </el-button>
+              </div>
             </el-form>
           </template>
 
@@ -110,15 +127,31 @@
                     </div>
                     <strong>{{ matchedCustomerName }}</strong>
                     <small>Checked in successfully</small>
-                    <div class="customer-preview-timer">
-                      Returning to camera in 5 seconds
-                    </div>
                   </div>
                 </div>
               </div>
             </div>
 
-            <el-button :loading="loading"
+
+            <div class="match-button-slot">
+              <div v-if="showCustomer && activeMatchCustomer" class="inline-match-selection">
+                <div class="inline-match-title">Select Match Points</div>
+                <div v-if="assignedMatchPoints !== null" class="inline-match-options" :class="{ 'fill-match-row': matchPageCount === 1 }">
+                  <button v-if="matchOptionPage > 0" type="button" class="inline-match-nav" aria-label="Previous points" @click="matchOptionPage--">‹</button>
+                  <button v-for="amount in visibleMatchOptions" :key="amount" type="button"
+                          class="inline-match-button" :disabled="savingMatch"
+                          @click="confirmMatchPrompt(amount)">
+                    {{ savingMatch && selectedMatchAmount === amount ? 'Saving...' : amount }}
+                  </button>
+                  <button v-if="matchOptionPage < matchPageCount - 1" type="button" class="inline-match-nav" aria-label="More points" @click="matchOptionPage++">›</button>
+                </div>
+                <div v-else class="inline-match-unavailable">
+                  Points are currently unavailable.
+                  <button type="button" @click="finishMatchPrompt">Return to keypad</button>
+                </div>
+              </div>
+
+            <el-button v-show="!showCustomer" :loading="loading"
                        :disabled="showCustomer"
                        type="primary"
                        class="checkin-button"
@@ -126,6 +159,7 @@
               <span v-if="!loading">Check In<span class="button-arrow">→</span></span>
               <span v-else>Checking in...</span>
             </el-button>
+            </div>
           </template>
 
           <div class="checkin-bottom-text">Secure customer verification</div>
@@ -174,6 +208,7 @@ import { ElMessage } from 'element-plus';
 import { useUserStore } from '@/store/modules/user';
 import CameraApp from '@/components/mycamera';
 import { checkin, saveMarketingConsent } from '@/api/customer';
+import request from '@/utils/request';
 import { unformatPhone } from '@/utils/phone';
 
 import logo from '@/assets/logo.png';
@@ -186,9 +221,30 @@ const capturedImage = ref(null);
 const matchedCustomer = ref(null);
 const showCustomer = ref(false);
 const consentDialogVisible = ref(false);
+const assignedMatchPoints = ref(null);
+const matchAmountOptions = computed(() => {
+        const max = assignedMatchPoints.value;
+        if (!Number.isSafeInteger(max) || max < 0) return [];
+        // Offer 0, 10, 20, ... up to the assigned points.
+        // If the maximum is not divisible by 10, also offer that exact limit.
+        const amounts = Array.from({ length: Math.floor(max / 10) + 1 }, (_, i) => i * 10);
+        if (amounts[amounts.length - 1] !== max) amounts.push(max);
+        return amounts;
+});
+const matchOptionPage = ref(0);
+const matchOptionsPerPage = 6;
+const visibleMatchOptions = computed(() =>
+        matchAmountOptions.value.slice(matchOptionPage.value * matchOptionsPerPage,
+          (matchOptionPage.value + 1) * matchOptionsPerPage)
+);
+const matchPageCount = computed(() => Math.ceil(matchAmountOptions.value.length / matchOptionsPerPage));
+const selectedMatchAmount = ref(null);
+const savingMatch = ref(false);
+const activeMatchCustomer = ref(null);
 const marketingChecked = ref(false);
 const savingConsent = ref(false);
 const pendingConsentCustomer = ref(null);
+const pendingMatchCustomer = ref(null);
 const consentLocationName = ref('this location');
 let customerPreviewTimer = null;
 
@@ -303,11 +359,12 @@ async function submitForm() {
           showMatchedCustomer(customer, false);
           if (customer.isPromotionAllowed === true && customer.hasMarketingPhone && customer.marketingConsentStatus === null && customer.checkinid) {
             pendingConsentCustomer.value = customer;
+            pendingMatchCustomer.value = customer;
             consentLocationName.value = customer.locationname || 'this location';
             marketingChecked.value = false;
             consentDialogVisible.value = true;
           } else {
-            startCustomerPreviewTimer();
+            openMatchPrompt(customer);
           }
         } catch (error) {
           if (error?.fields) return;
@@ -359,18 +416,77 @@ async function submitConsent(status) {
           pendingConsentCustomer.value = null;
           marketingChecked.value = false;
           savingConsent.value = false;
-          // Consent decision completes the flow: flip back immediately.
-          if (customerPreviewTimer) {
-            clearTimeout(customerPreviewTimer);
-            customerPreviewTimer = null;
-          }
-          showCustomer.value = false;
-          matchedCustomer.value = null;
-          resetForm();
+          // Continue to Match selection after the optional consent decision.
+          openMatchPrompt(pendingMatchCustomer.value);
+          pendingMatchCustomer.value = null;
         }
 }
 
-function showMatchedCustomer(customer, startTimer = true) {
+function openMatchPrompt(customer) {
+        if (customerPreviewTimer) {
+          clearTimeout(customerPreviewTimer);
+          customerPreviewTimer = null;
+        }
+        activeMatchCustomer.value = customer || null;
+        const raw = customer?.assignedPoints ?? customer?.assignedpoints ?? customer?.matchPoints;
+        const points = Number(raw);
+        assignedMatchPoints.value = raw !== undefined && raw !== null && raw !== '' &&
+          Number.isSafeInteger(points) && points >= 0 ? points : null;
+        selectedMatchAmount.value = null;
+        matchOptionPage.value = 0;
+        // The choices stay separate from the centered avatar and customer name.
+}
+
+async function confirmMatchPrompt(amount) {
+        if (savingMatch.value || assignedMatchPoints.value === null ||
+            !Number.isSafeInteger(amount) || amount < 0 ||
+            amount > assignedMatchPoints.value ||
+            !activeMatchCustomer.value?.checkinid) return;
+        selectedMatchAmount.value = amount;
+        savingMatch.value = true;
+        try {
+          const response = await request({
+            url: '/customer/checkin/selected-match',
+            method: 'post',
+            data: {
+              customerid: activeMatchCustomer.value.id,
+              checkinid: activeMatchCustomer.value.checkinid,
+              locationid: userStore.locationId,
+              selectedmatchamount: amount
+            }
+          });
+          if (!response || response.success === false || response.code !== 20000) {
+            throw new Error(response?.message || 'Unable to save Match selection.');
+          }
+          ElMessage.success('Match selection saved.');
+          finishMatchPrompt();
+        } catch (error) {
+          const updatedLimit = error?.response?.data?.data?.matchPoints;
+          if (updatedLimit !== undefined && updatedLimit !== null &&
+              Number.isSafeInteger(Number(updatedLimit))) {
+            assignedMatchPoints.value = Number(updatedLimit);
+          }
+          ElMessage.error(error?.response?.data?.message || error?.message || 'Unable to save Match selection.');
+        } finally {
+          savingMatch.value = false;
+        }
+}
+
+function finishMatchPrompt() {
+        activeMatchCustomer.value = null;
+        matchOptionPage.value = 0;
+        assignedMatchPoints.value = null;
+        selectedMatchAmount.value = null;
+        if (customerPreviewTimer) {
+          clearTimeout(customerPreviewTimer);
+          customerPreviewTimer = null;
+        }
+        showCustomer.value = false;
+        matchedCustomer.value = null;
+        resetForm();
+}
+
+function showMatchedCustomer(customer) {
         if (customerPreviewTimer) {
           clearTimeout(customerPreviewTimer);
           customerPreviewTimer = null;
@@ -379,18 +495,7 @@ function showMatchedCustomer(customer, startTimer = true) {
         matchedCustomer.value = customer || {};
         showCustomer.value = true;
 
-        if (startTimer) startCustomerPreviewTimer();
-}
 
-function startCustomerPreviewTimer() {
-        if (customerPreviewTimer) clearTimeout(customerPreviewTimer);
-
-        customerPreviewTimer = window.setTimeout(() => {
-          showCustomer.value = false;
-          matchedCustomer.value = null;
-          resetForm();
-          customerPreviewTimer = null;
-        }, 5000);
 }
 
 onBeforeUnmount(() => {
@@ -765,6 +870,7 @@ function resetForm() {
   }
 
   .customer-avatar {
+    flex: 0 0 auto;
     width: 168px;
     height: 168px;
     display: grid;
@@ -797,6 +903,114 @@ function resetForm() {
     margin-top: 5px;
     color: #71717a;
     font-size: 13px;
+  }
+
+  /* Point choices occupy the hidden Check In button slot, not the avatar flip area. */
+  .inline-match-selection {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    padding: 0 2px;
+    box-sizing: border-box;
+    text-align: center;
+  }
+
+  /* Keep the bottom control in normal flow on both states. A stable slot
+     prevents the card from shrinking when Check In becomes point choices. */
+  .match-button-slot {
+    position: relative;
+    width: 100%;
+    height: 52px;
+    flex: 0 0 52px;
+  }
+
+  .match-button-slot .checkin-button { height: 100%; }
+
+  .match-button-slot .inline-match-selection {
+    position: relative;
+    height: 100%;
+    padding: 0;
+  }
+
+  .match-button-slot .inline-match-options { height: 100%; }
+
+  .inline-match-title {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 0;
+    right: 0;
+    margin-bottom: 0;
+    color: #4a3c73;
+    font-size: 16px;
+    font-weight: 750;
+  }
+
+  .inline-match-options {
+    --match-gap: 8px;
+    --match-nav-width: 30px;
+    display: flex;
+    justify-content: flex-start;
+    align-items: stretch;
+    gap: var(--match-gap);
+    width: 100%;
+    max-width: 100%;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+
+  .inline-match-button {
+    /* Six equal option widths, reserving one navigation-arrow slot.
+       Do not stretch the final page when fewer than six options remain. */
+    flex: 0 0 calc((100% - var(--match-nav-width) - 6 * var(--match-gap)) / 6);
+    min-width: 0;
+    height: 52px;
+    min-height: 52px;
+    padding: 10px 4px;
+    border: 0;
+    border-radius: 12px;
+    color: #fff;
+    background: linear-gradient(135deg, #887baf, #4a3c73);
+    font-size: clamp(11px, 1.7vw, 15px);
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  /* Fill the row evenly when options fit without pagination. */
+  .inline-match-options.fill-match-row .inline-match-button {
+    flex: 1 1 0;
+  }
+
+  .inline-match-nav {
+    flex: 0 0 var(--match-nav-width);
+    padding: 0;
+    border: 1px solid #d8d2e5;
+    border-radius: 10px;
+    background: #fff;
+    color: #4a3c73;
+    font-size: 25px;
+    cursor: pointer;
+  }
+
+  .inline-match-button:disabled { opacity: .6; cursor: wait; }
+  .inline-match-button:not(:disabled):active { transform: scale(.97); }
+
+  @media (max-width: 600px) {
+    .inline-match-button { font-size: 10px; padding: 8px 2px; }
+    .inline-match-options { --match-gap: 4px; --match-nav-width: 22px; }
+  }
+
+  .inline-match-unavailable { color: #b45353; font-size: 13px; }
+  .inline-match-unavailable button {
+    display: block;
+    margin: 12px auto 0;
+    padding: 10px 18px;
+    border: 1px solid #887baf;
+    border-radius: 10px;
+    color: #4a3c73;
+    background: #fff;
+    cursor: pointer;
   }
 
   .customer-preview-timer {
@@ -948,6 +1162,14 @@ function resetForm() {
       height: 104px;
     }
 
+    /* Fill the keypad's visual area on the success face, without
+       changing the flip scene or the white verification card. */
+    .customer-flip-back .customer-avatar {
+      width: 390px;
+      height: 390px;
+      font-size: 84px;
+    }
+
     .key {
       font-size: 36px;
     }
@@ -956,15 +1178,28 @@ function resetForm() {
       font-size: 28px;
     }
 
+    .match-button-slot {
+      height: 58px;
+      flex-basis: 58px;
+    }
+
     .checkin-button {
       height: 58px;
       font-size: 17px;
+    }
+
+    .inline-match-button,
+    .inline-match-nav {
+      height: 58px;
+      min-height: 58px;
     }
 
     .checkin-bottom-text {
       margin-top: 18px;
       font-size: 10px;
     }
+
+
 
     .dev-logout-button {
       bottom: 7px;
@@ -1028,6 +1263,14 @@ function resetForm() {
       height: 140px;
     }
 
+    /* Match the four-row keypad's overall height on iPad Pro.
+       Name and success caption still fit inside the existing flip scene. */
+    .customer-flip-back .customer-avatar {
+      width: 540px;
+      height: 540px;
+      font-size: 112px;
+    }
+
     .key {
       font-size: 48px;
     }
@@ -1036,15 +1279,28 @@ function resetForm() {
       font-size: 38px;
     }
 
+    .match-button-slot {
+      height: 78px;
+      flex-basis: 78px;
+    }
+
     .checkin-button {
       height: 78px;
       font-size: 23px;
+    }
+
+    .inline-match-button,
+    .inline-match-nav {
+      height: 78px;
+      min-height: 78px;
     }
 
     .checkin-bottom-text {
       margin-top: 24px;
       font-size: 13px;
     }
+
+
 
     .dev-logout-button {
       bottom: 9px;

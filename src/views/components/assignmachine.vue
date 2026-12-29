@@ -56,6 +56,19 @@
                       </template>
                     </el-input>
                   </el-form-item>
+                  <el-form-item label="Match Points" prop="selectedmatchamount">
+                    <el-input v-model="pointForm.selectedmatchamount"
+                              type="number"
+                              min="0"
+                              :max="matchPoints"
+                              step="1"
+                              placeholder="Enter Match Points"
+                              :disabled="matchRuleBlocked || eligibilityLoading">
+                      <template #prefix>
+                        <el-icon><Coin /></el-icon>
+                      </template>
+                    </el-input>
+                  </el-form-item>
                 </el-col>
               </el-row>
             </el-form>
@@ -247,9 +260,9 @@
         </strong>
       </div>
       <div class="action-summary">
-        <span>Points</span>
+        <span>Match Points</span>
         <strong>
-          {{ matchPoints }}
+          {{ pointForm.selectedmatchamount === null || pointForm.selectedmatchamount === '' ? '—' : pointForm.selectedmatchamount }}
         </strong>
       </div>
       <div class="action-buttons">
@@ -278,14 +291,16 @@
 </template>
 
 <script setup>
-import { reactive, ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { reactive, ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { ElMessage } from 'element-plus';
 import { useUserStore } from '@/store/modules/user';
 import { formatPhone } from '@/utils/phone';
+import { Coin } from '@element-plus/icons-vue';
 import CameraApp from '@/components/mycamera';
 import PointsBadge from '@/components/pointsbadge/index.vue';
 import { getmachinebynumber } from '@/api/machine';
 import { saveassignmachine } from '@/api/customer';
+import { printMachineReceipts } from '@/utils/receiptprinting';
 import { getMatchEligibility, matchEligibilityMessage } from '@/utils/matchrules';
 
 const userStore = useUserStore(); const locationid = userStore.locationId; const comments = ref('');
@@ -298,6 +313,7 @@ const defaultForm = {
         customerid: null,
         machineid: null,
         machinenumber: null,
+        selectedmatchamount: null,
         assignedby: userStore.userId,
         locationid: userStore.locationId
 };
@@ -321,6 +337,21 @@ const emit = defineEmits(['closed']);
 const formRules = {
         machinenumber: [
           { required: true, message: 'machine number is required', trigger: 'blur' }
+        ],
+        selectedmatchamount: [
+          {
+            validator: (_rule, value, callback) => {
+              if (value === null || value === undefined || String(value).trim() === '') {
+                return callback(new Error('Enter Match Points (0 is allowed).'));
+              }
+              const number = Number(value);
+              if (!Number.isSafeInteger(number) || number < 0 || number > matchPoints.value) {
+                return callback(new Error(`Match Points must be between 0 and ${matchPoints.value}.`));
+              }
+              callback();
+            },
+            trigger: ['blur', 'change']
+          }
         ]
 };
 /* =========================================
@@ -337,8 +368,20 @@ const props = defineProps({
 const matchPoints = computed(() => {
         const value = props.customer?.matchPoints ?? props.customer?.points ?? 0;
         const number = Number(value);
-        return Number.isFinite(number) ? number : 0;
+        return Number.isFinite(number) ? Math.max(0, number) : 0;
 });
+
+// Only use the selection from this check-in; never reuse a prior visit's amount.
+watch(
+  () => [props.customer?.checkinid, props.customer?.selectedMatchAmount],
+  () => {
+    const value = props.customer?.selectedMatchAmount;
+    pointForm.selectedmatchamount = value === null || value === undefined || value === ''
+      ? null
+      : String(value);
+  },
+  { immediate: true }
+);
 
 function handleCapturedImage(image) {
         capturedImage.value = image;
@@ -410,9 +453,22 @@ onMounted(() => {
 });
 
 const takePhoto = async () => {
+        if (cameraStart.value) return;
         cameraStart.value = true;
         await nextTick();
-        cameraRef.value?.startCamera();
+        // Start the live camera immediately; no second tap inside CameraApp.
+        if (!cameraRef.value) {
+          cameraStart.value = false;
+          ElMessage.error('Camera could not be initialized.');
+          return;
+        }
+        try {
+          await cameraRef.value.startCamera();
+        } catch (error) {
+          console.error('Unable to start customer camera:', error);
+          cameraStart.value = false;
+          ElMessage.error('Unable to start camera. Please check camera permissions.');
+        }
 };
 
 async function getmachine() {
@@ -484,6 +540,7 @@ async function assignMachine() {
           pointForm.locationid = userStore.locationId;
           pointForm.customerid = props.customer.id;
           pointForm.checkinid = props.customer.checkinid;
+          pointForm.selectedmatchamount = Number(pointForm.selectedmatchamount);
           /**
                * Create FormData
                */
@@ -508,6 +565,23 @@ async function assignMachine() {
             message: 'Machine assigned successfully.',
             type: 'success'
           });
+
+          // The server returns only receipts enabled for this customer's location.
+          // Printing happens only after the assignment was committed successfully.
+          const receipts = response?.data?.receipts ?? response?.data?.data?.receipts ?? [];
+          if (Array.isArray(receipts) && receipts.length) {
+            try {
+              await printMachineReceipts(receipts);
+            } catch (printError) {
+              console.error('Receipt printing could not start:', printError);
+              ElMessage.warning({
+                message: printError?.code === 'PAIRING_REQUIRED'
+                  ? 'Machine assigned. Printer not paired: open Settings > Printer Setup on this PC.'
+                  : `Machine assigned, but receipt printing failed: ${printError?.message || 'Check the printer or IK Print Agent.'}`,
+                duration: 6500
+              });
+            }
+          }
 
           // Reset form after successful submission
           cameraRef.value?.stopCamera();
@@ -537,6 +611,12 @@ onBeforeUnmount(() => {
 
 
 <style scoped>
+/* Compact spacing only for Machine # and Match Points fields. */
+.point-form :deep(.el-form-item) {
+  --el-form-item-margin-bottom: 10px;
+  margin-bottom: var(--el-form-item-margin-bottom);
+}
+
 .desktop-match-point {
   margin-left: auto;
   display: flex;

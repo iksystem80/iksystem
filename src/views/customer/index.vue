@@ -453,7 +453,7 @@
           <div>
             <div class="drawer-title">Filter Customers</div>
             <div class="drawer-subtitle">
-              Filter customers by account status.
+              Filter customers by status, verification and points.
             </div>
           </div>
         </div>
@@ -499,6 +499,58 @@
           </el-radio-button>
 
         </el-radio-group>
+      </div>
+
+      <div class="filter-section points-filter-section">
+        <div class="filter-label">Customer Points</div>
+        <el-checkbox-group v-model="selectedPoints" class="points-filter-options">
+          <el-checkbox v-for="points in availablePoints"
+                       :key="points"
+                       :value="points"
+                       border>
+            {{ points }}
+          </el-checkbox>
+        </el-checkbox-group>
+        <div v-if="!availablePoints.length" class="points-filter-empty">
+          No point values available.
+        </div>
+      </div>
+
+      <!-- Bulk point changes affect every matching customer at this location,
+           independently of table pagination and the filters above. -->
+      <div class="filter-section bulk-points-section">
+        <div class="filter-label">Bulk Update Points</div>
+        <div class="bulk-points-help">Replace the current points for all customers with the selected values at this location.</div>
+        <div class="bulk-points-field-label">Current Points</div>
+        <el-select v-model="bulkFromPoints"
+                   multiple
+                   collapse-tags
+                   collapse-tags-tooltip
+                   clearable
+                   placeholder="Select current points"
+                   class="bulk-points-input"
+                   :disabled="bulkUpdating">
+          <el-option v-for="points in availablePoints"
+                     :key="points"
+                     :label="String(points)"
+                     :value="points" />
+        </el-select>
+        <div class="bulk-points-field-label">New Points</div>
+        <el-input-number v-model="bulkToPoints"
+                         :min="0"
+                         :max="999999999"
+                         :step="1"
+                         :precision="0"
+                         :controls="false"
+                         class="bulk-points-input"
+                         :disabled="bulkUpdating" />
+        <el-button type="primary"
+                   class="bulk-points-button"
+                   :loading="bulkUpdating"
+                   :disabled="!bulkFromPoints.length || !Number.isSafeInteger(bulkToPoints) || bulkToPoints < 0 || bulkFromPoints.includes(bulkToPoints) && bulkFromPoints.length === 1"
+                   @click="confirmBulkPointsUpdate">
+          Preview &amp; Update
+        </el-button>
       </div>
 
       <template #footer>
@@ -574,6 +626,11 @@ const searchText = ref('');
 
 const radiostatus = ref('all');
 const verificationFilter = ref('all');
+const selectedPoints = ref([]);
+const availablePoints = ref([]);
+const bulkFromPoints = ref([]);
+const bulkToPoints = ref(null);
+const bulkUpdating = ref(false);
 
 // ============================================================
 // PHONE VERIFICATION
@@ -611,7 +668,7 @@ function handlePageSizeChange() {
   loadCustomers();
 }
 
-watch([radiostatus, verificationFilter], () => {
+watch([radiostatus, verificationFilter, selectedPoints], () => {
   currentPage.value = 1;
   loadCustomers();
 });
@@ -650,7 +707,8 @@ async function loadCustomers() {
         pageSize: pageSize.value,
         search: searchText.value.trim(),
         status: radiostatus.value,
-        verification: verificationFilter.value
+        verification: verificationFilter.value,
+        points: selectedPoints.value.join(',')
       }
     });
 
@@ -661,6 +719,9 @@ async function loadCustomers() {
         ? response.data
         : [];
     totalCustomers.value = Number(response.pagination?.total || 0);
+    availablePoints.value = Array.isArray(response.pointOptions)
+      ? response.pointOptions.map(Number).filter(Number.isFinite)
+      : [];
   } catch (error) {
     if (requestId !== latestRequest) return;
     console.error('Failed to load customers:', error);
@@ -969,12 +1030,70 @@ async function handleDelete(row) {
 }
 
 // ============================================================
+// BULK UPDATE CUSTOMER POINTS
+// ============================================================
+
+async function confirmBulkPointsUpdate() {
+  const locationid = Number(userStore.locationId);
+  const fromPoints = [...new Set(bulkFromPoints.value)].sort((a, b) => a - b);
+  const toPoints = Number(bulkToPoints.value);
+  if (!Number.isSafeInteger(locationid) || locationid <= 0 || !fromPoints.length ||
+      fromPoints.some(p => !Number.isFinite(p) || p < 0) ||
+      bulkToPoints.value === null || !Number.isSafeInteger(toPoints) || toPoints < 0 || toPoints > 999999999) {
+    ElMessage.warning('Select current point values and enter valid new points.');
+    return;
+  }
+  if (fromPoints.length === 1 && fromPoints[0] === toPoints) {
+    ElMessage.warning('Current and new points are the same.');
+    return;
+  }
+  bulkUpdating.value = true;
+  try {
+    const preview = await request({
+      url: '/customer/bulkpoints/preview',
+      method: 'get',
+      params: { locationid, fromPoints: fromPoints.join(','), toPoints }
+    });
+    const count = Number(preview.data?.count || 0);
+    if (!count) {
+      ElMessage.info('No customers need a points change.');
+      return;
+    }
+    await ElMessageBox.confirm(
+      `Change ${count} customer${count === 1 ? '' : 's'} from ${fromPoints.join(', ')} points to ${toPoints} points? This updates all matching customers at the current location, not just the visible page.`,
+      'Confirm Bulk Points Update',
+      { confirmButtonText: 'Update Points', cancelButtonText: 'Cancel', type: 'warning' }
+    );
+    // Check again on the server. Update only customers whose points still match.
+    const response = await request({
+      url: '/customer/bulkpoints',
+      method: 'post',
+      data: { locationid, fromPoints, toPoints }
+    });
+    const updated = Number(response.data?.updated || 0);
+    ElMessage.success(`${updated} customer${updated === 1 ? '' : 's'} updated successfully.`);
+    bulkFromPoints.value = [];
+    bulkToPoints.value = null;
+    currentPage.value = 1;
+    await loadCustomers();
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      console.error('Bulk points update failed:', error);
+      ElMessage.error(error?.message || 'Unable to update customer points.');
+    }
+  } finally {
+    bulkUpdating.value = false;
+  }
+}
+
+// ============================================================
 // FILTER
 // ============================================================
 
 function clearFilters() {
   radiostatus.value = 'all';
   verificationFilter.value = 'all';
+  selectedPoints.value = [];
   drawer2.value = false;
 }
 
@@ -992,6 +1111,10 @@ watch(
       latestRequest++;
       customersData.value = [];
       totalCustomers.value = 0;
+      availablePoints.value = [];
+      selectedPoints.value = [];
+      bulkFromPoints.value = [];
+      bulkToPoints.value = null;
       loading.value = false;
     }
   }
@@ -1021,6 +1144,41 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.bulk-points-section {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+.bulk-points-help {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 7px 0 14px;
+}
+.bulk-points-field-label {
+  margin: 12px 0 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--el-text-color-regular);
+}
+.bulk-points-input, .bulk-points-button { width: 100%; }
+.bulk-points-button { margin-top: 16px; }
+.points-filter-section { margin-top: 20px; }
+.points-filter-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.points-filter-options :deep(.el-checkbox.is-bordered) {
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+  padding: 0 9px;
+  justify-content: center;
+}
+.points-filter-options :deep(.el-checkbox__label) { padding-left: 6px; }
+.points-filter-empty { margin-top: 8px; color: var(--el-text-color-secondary); font-size: 12px; }
 .customer-pagination {
   display: flex;
   justify-content: flex-end;
